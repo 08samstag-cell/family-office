@@ -2,8 +2,8 @@
    - 셸 파일은 설치할 때 네트워크에서 새로 받아 둡니다(cache: 'reload').
    - 평소에는 네트워크 우선, 실패하면 캐시로 열어 줍니다.
      → 새 버전을 올리면 기존 설치 앱도 다음 실행에 바로 새 화면을 받습니다. */
-const CACHE = 'sudar-office-v3';
-const ASSET_V = '20261128';
+const CACHE = 'sudar-office-v4';
+const ASSET_V = '20261128b';
 const SHELL = [
   './',
   './index.html',
