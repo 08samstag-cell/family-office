@@ -1,10 +1,14 @@
-/* 수달 비서실 서비스 워커 — 오프라인에서도 앱처럼 열리게 */
-const CACHE = 'sudar-office-v2';
+/* 수달 비서실 서비스 워커 — 오프라인에서도 앱처럼 열리게
+   - 셸 파일은 설치할 때 네트워크에서 새로 받아 둡니다(cache: 'reload').
+   - 평소에는 네트워크 우선, 실패하면 캐시로 열어 줍니다.
+     → 새 버전을 올리면 기존 설치 앱도 다음 실행에 바로 새 화면을 받습니다. */
+const CACHE = 'sudar-office-v3';
+const ASSET_V = '20261128';
 const SHELL = [
   './',
   './index.html',
-  './styles.css',
-  './app.js',
+  './styles.css?v=' + ASSET_V,
+  './app.js?v=' + ASSET_V,
   './manifest.json',
   './assets/office-map.png',
   './assets/icon-192.png',
@@ -15,7 +19,9 @@ const SHELL = [
 
 self.addEventListener('install', event => {
   event.waitUntil(
-    caches.open(CACHE).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting())
+    caches.open(CACHE)
+      .then(cache => cache.addAll(SHELL.map(url => new Request(url, { cache: 'reload' }))))
+      .then(() => self.skipWaiting())
   );
 });
 
@@ -39,8 +45,10 @@ self.addEventListener('fetch', event => {
     event.respondWith(
       fetch(req)
         .then(res => {
-          const copy = res.clone();
-          caches.open(CACHE).then(c => c.put('./index.html', copy)).catch(() => {});
+          if (res && res.status === 200) {
+            const copy = res.clone();
+            caches.open(CACHE).then(c => c.put('./index.html', copy)).catch(() => {});
+          }
           return res;
         })
         .catch(() => caches.match('./index.html').then(r => r || caches.match('./')))
@@ -48,17 +56,16 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  // 그 외 정적 자원: 캐시 우선 후 백그라운드 갱신
+  // 그 외 정적 자원: 네트워크 우선, 실패하면 캐시
   event.respondWith(
-    caches.match(req).then(cached => {
-      const network = fetch(req).then(res => {
+    fetch(req, { cache: 'no-cache' })
+      .then(res => {
         if (res && res.status === 200) {
           const copy = res.clone();
           caches.open(CACHE).then(c => c.put(req, copy)).catch(() => {});
         }
         return res;
-      }).catch(() => cached);
-      return cached || network;
-    })
+      })
+      .catch(() => caches.match(req))
   );
 });
