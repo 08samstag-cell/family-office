@@ -1,5 +1,5 @@
 /* 수달 비서실 서비스 워커 — 오프라인에서도 앱처럼 열리게 */
-const CACHE = 'sudar-office-v1';
+const CACHE = 'sudar-office-v2';
 const SHELL = [
   './',
   './index.html',

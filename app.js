@@ -3,7 +3,8 @@
    - 자료 기준일: 2026-11-28 */
 
 const BASE_DATE = '2026-11-28';
-const LS = { tasks: 'sudar.tasks.v1', memo: 'sudar.memo.v1', motion: 'sudar.motion.v1', install: 'sudar.installDismissed.v1' };
+const LS = { tasks: 'sudar.tasks.v1', memo: 'sudar.memo.v1', motion: 'sudar.motion.v1', install: 'sudar.installDismissed.v1',
+  budget: 'sudar.budget.entries.v1', budgets: 'sudar.budget.monthly.v1' };
 
 /* ── 데이터 ───────────────────────────── */
 const PARTS = [
@@ -313,6 +314,16 @@ function openSheet(partId) {
   list.innerHTML = '';
   p.tasks.forEach(t => list.appendChild(taskEl(t)));
 
+  const cta = $('#sheetCta');
+  cta.innerHTML = '';
+  if (p.id === 'money') {
+    const b = document.createElement('button');
+    b.className = 'primary-btn wide';
+    b.textContent = '💰 가계부 바로 열기';
+    b.addEventListener('click', () => { closeSheet(); activateTab('budget'); });
+    cta.appendChild(b);
+  }
+
   const related = SCHEDULE.filter(s => {
     if (p.id === 'care' || p.id === 'board') return s.tag === '육아';
     if (p.id === 'cal') return s.tag === '일정' || s.tag === '가정';
@@ -371,8 +382,368 @@ function saveMemo() {
   $('#memoSaved').textContent = ok ? `마지막 저장 ${at}` : '저장 공간을 쓸 수 없어요';
 }
 
+/* ── 가계부 ───────────────────────────── */
+const CATS = {
+  expense: [
+    { id: 'food', emoji: '🍚', label: '식비' },
+    { id: 'child', emoji: '🐥', label: '육아/교육' },
+    { id: 'living', emoji: '🛒', label: '생활/마트' },
+    { id: 'transport', emoji: '🚗', label: '교통' },
+    { id: 'medical', emoji: '🏥', label: '의료' },
+    { id: 'fixed', emoji: '🏠', label: '고정비' },
+    { id: 'etc', emoji: '🎁', label: '기타' }
+  ],
+  income: [
+    { id: 'salary', emoji: '💼', label: '급여' },
+    { id: 'side', emoji: '✨', label: '부수입' }
+  ]
+};
+function catOf(kind, id) {
+  const set = kind === 'income' ? CATS.income : CATS.expense;
+  return set.find(c => c.id === id) || set[0];
+}
+
+const pad2 = n => String(n).padStart(2, '0');
+const won = n => Number(n || 0).toLocaleString('ko-KR') + '원';
+const mkey = (y, m) => `${y}-${pad2(m)}`;
+const kstNow = () => new Date(Date.now() + KST_OFFSET);
+const thisMonth = () => { const n = kstNow(); return { y: n.getUTCFullYear(), m: n.getUTCMonth() + 1 }; };
+const todayISO = () => { const n = kstNow(); return `${n.getUTCFullYear()}-${pad2(n.getUTCMonth() + 1)}-${pad2(n.getUTCDate())}`; };
+
+let budgetEntries = (() => {
+  const v = store.read(LS.budget, []);
+  if (!Array.isArray(v)) return [];
+  return v.filter(e => e && typeof e.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(e.date) && Number.isFinite(Number(e.amount)))
+    .map(e => ({ id: String(e.id || ('e' + Math.random())), date: e.date, kind: e.kind === 'income' ? 'income' : 'expense',
+      cat: String(e.cat || 'etc'), amount: Math.max(0, Math.round(Number(e.amount))), memo: String(e.memo || ''), at: Number(e.at) || 0 }));
+})();
+let monthBudgets = (() => {
+  const v = store.read(LS.budgets, {});
+  return (v && typeof v === 'object' && !Array.isArray(v)) ? v : {};
+})();
+
+let viewMonth = thisMonth();
+let addKind = 'expense';
+let addCat = 'food';
+
+function persistBudget() {
+  return store.write(LS.budget, budgetEntries);
+}
+function monthEntries(key) {
+  return budgetEntries.filter(e => e.date.slice(0, 7) === key);
+}
+function sumBy(list, kind) {
+  return list.filter(e => (kind === 'income' ? e.kind === 'income' : e.kind !== 'income'))
+    .reduce((s, e) => s + e.amount, 0);
+}
+
+function renderBudget() {
+  const key = mkey(viewMonth.y, viewMonth.m);
+  const list = monthEntries(key);
+  const income = sumBy(list, 'income');
+  const expense = sumBy(list, 'expense');
+
+  $('#monthLabel').textContent = `${viewMonth.y}년 ${viewMonth.m}월`;
+  $('#monthSub').textContent = list.length ? `${list.length}건 기록` : '기록 없음';
+  $('#sumIncome').textContent = won(income);
+  $('#sumExpense').textContent = won(expense);
+  const bal = income - expense;
+  $('#sumBalance').textContent = (bal < 0 ? '-' : '') + won(Math.abs(bal));
+  $('#sumBalance').parentElement.classList.toggle('negative', bal < 0);
+
+  // 예산
+  const budget = Math.round(Number(monthBudgets[key])) || 0;
+  const bar = $('#budgetBar');
+  const barWrap = bar.parentElement;
+  const pctEl = $('#budgetPct');
+  const note = $('#budgetNote');
+  if (budget > 0) {
+    const pct = Math.round(expense / budget * 100);
+    $('#budgetValue').textContent = won(budget);
+    pctEl.textContent = pct + '%';
+    bar.style.width = Math.min(100, Math.max(0, pct)) + '%';
+    barWrap.classList.toggle('over', pct > 100);
+    const remain = budget - expense;
+    if (remain >= 0) {
+      const cur = thisMonth();
+      const isCurrent = cur.y === viewMonth.y && cur.m === viewMonth.m;
+      const daysInMonth = new Date(Date.UTC(viewMonth.y, viewMonth.m, 0)).getUTCDate();
+      const daysLeft = isCurrent ? Math.max(1, daysInMonth - kstNow().getUTCDate() + 1) : 0;
+      note.textContent = isCurrent
+        ? `${won(remain)} 남았어요 · 남은 ${daysLeft}일 하루 ${won(Math.round(remain / daysLeft))}씩`
+        : `${won(remain)} 남았어요`;
+      note.classList.remove('warn');
+    } else {
+      note.textContent = `예산보다 ${won(-remain)} 더 썼어요`;
+      note.classList.add('warn');
+    }
+  } else {
+    $('#budgetValue').textContent = '설정하기';
+    pctEl.textContent = '';
+    bar.style.width = '0%';
+    barWrap.classList.remove('over');
+    note.textContent = '예산을 눌러 이번 달 목표를 정해 보세요.';
+    note.classList.remove('warn');
+  }
+
+  renderCatSummary(list);
+  renderEntryList(list);
+}
+
+function renderCatSummary(list) {
+  const host = $('#catSummary');
+  const exp = list.filter(e => e.kind !== 'income');
+  const total = exp.reduce((s, e) => s + e.amount, 0);
+  $('#catTotal').textContent = total ? won(total) : '—';
+  host.innerHTML = '';
+  if (!total) {
+    host.innerHTML = '<p class="cat-empty">이 달 지출이 아직 없어요.<br>위에서 첫 내역을 추가해 보세요.</p>';
+    return;
+  }
+  const sums = {};
+  exp.forEach(e => { sums[e.cat] = (sums[e.cat] || 0) + e.amount; });
+  Object.entries(sums)
+    .map(([id, amt]) => ({ c: catOf('expense', id), amt }))
+    .sort((a, b) => b.amt - a.amt)
+    .forEach(r => {
+      const pct = Math.round(r.amt / total * 100);
+      const row = document.createElement('div');
+      row.className = 'cat-row';
+      row.innerHTML = `<span class="cr-name"></span>
+        <span class="cr-amt">${won(r.amt)}<span>${pct}%</span></span>
+        <span class="cr-bar"><span style="width:${pct}%"></span></span>`;
+      row.querySelector('.cr-name').textContent = `${r.c.emoji} ${r.c.label}`;
+      host.appendChild(row);
+    });
+}
+
+function renderEntryList(list) {
+  const host = $('#entryList');
+  host.innerHTML = '';
+  $('#entryCount').textContent = list.length ? `${list.length}건` : '—';
+  if (!list.length) {
+    host.innerHTML = '<div class="entry-empty"><b>아직 기록이 없어요</b><span>위의 ‘빠른 내역 추가’에서<br>오늘 쓴 돈을 한 줄로 남겨 보세요.</span></div>';
+    return;
+  }
+  const sorted = list.slice().sort((a, b) =>
+    a.date === b.date ? (b.at || 0) - (a.at || 0) : (a.date < b.date ? 1 : -1));
+  const dayExp = {};
+  list.forEach(e => { if (e.kind !== 'income') dayExp[e.date] = (dayExp[e.date] || 0) + e.amount; });
+
+  let lastDate = null;
+  sorted.forEach(e => {
+    if (e.date !== lastDate) {
+      lastDate = e.date;
+      const h = document.createElement('div');
+      h.className = 'entry-day';
+      const b = document.createElement('b');
+      b.textContent = fmtDate(e.date);
+      h.appendChild(b);
+      if (dayExp[e.date]) {
+        const s = document.createElement('span');
+        s.className = 'ed-sum';
+        s.textContent = '지출 ' + won(dayExp[e.date]);
+        h.appendChild(s);
+      }
+      host.appendChild(h);
+    }
+    const c = catOf(e.kind, e.cat);
+    const row = document.createElement('div');
+    row.className = 'entry ' + (e.kind === 'income' ? 'income' : 'expense');
+    row.dataset.id = e.id;
+    row.innerHTML = `<span class="e-emoji">${c.emoji}</span>
+      <span class="e-body"><span class="e-cat"></span>${e.memo ? '<span class="e-memo"></span>' : ''}</span>
+      <span class="e-amt"></span>
+      <button class="e-del" aria-label="내역 삭제">✕</button>`;
+    row.querySelector('.e-cat').textContent = c.label;
+    if (e.memo) row.querySelector('.e-memo').textContent = e.memo;
+    row.querySelector('.e-amt').textContent = (e.kind === 'income' ? '+' : '-') + won(e.amount);
+    row.querySelector('.e-del').addEventListener('click', () => deleteEntry(e.id));
+    host.appendChild(row);
+  });
+}
+
+function deleteEntry(id) {
+  const idx = budgetEntries.findIndex(e => e.id === id);
+  if (idx < 0) return;
+  const removed = budgetEntries.splice(idx, 1)[0];
+  if (!persistBudget()) {
+    budgetEntries.splice(idx, 0, removed);
+    toast('삭제하지 못했어요. 저장 공간을 확인해 주세요.');
+    return;
+  }
+  renderBudget();
+  toastAction('내역을 삭제했어요', '되돌리기', () => {
+    budgetEntries.splice(Math.min(idx, budgetEntries.length), 0, removed);
+    persistBudget();
+    renderBudget();
+  });
+}
+
+function toastAction(msg, actionLabel, onAction) {
+  const el = $('#toast');
+  el.innerHTML = '';
+  el.appendChild(document.createTextNode(msg));
+  const btn = document.createElement('button');
+  btn.className = 'toast-btn';
+  btn.textContent = actionLabel;
+  btn.addEventListener('click', () => {
+    el.classList.remove('show');
+    clearTimeout(toast._t);
+    onAction();
+  });
+  el.appendChild(btn);
+  el.classList.add('show');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => el.classList.remove('show'), 4500);
+}
+
+function renderAddCats() {
+  const host = $('#addCats');
+  host.innerHTML = '';
+  CATS[addKind].forEach(c => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'cat-chip' + (c.id === addCat ? ' is-active' : '');
+    b.dataset.cat = c.id;
+    b.textContent = `${c.emoji} ${c.label}`;
+    b.setAttribute('aria-pressed', String(c.id === addCat));
+    b.addEventListener('click', () => { addCat = c.id; renderAddCats(); });
+    host.appendChild(b);
+  });
+}
+
+function setKind(kind) {
+  addKind = kind === 'income' ? 'income' : 'expense';
+  addCat = CATS[addKind][0].id;
+  $$('#kindSeg .seg-btn').forEach(b => {
+    const on = b.dataset.kind === addKind;
+    b.classList.toggle('is-active', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+  renderAddCats();
+}
+
+function syncAddHint() {
+  const v = $('#addDate').value;
+  const hint = $('#addHint');
+  if (!v) { hint.textContent = '날짜를 골라 주세요'; return; }
+  hint.textContent = v === todayISO() ? '오늘' : fmtDate(v);
+}
+
+function shiftMonth(delta) {
+  let y = viewMonth.y, m = viewMonth.m + delta;
+  if (m < 1) { m = 12; y -= 1; }
+  if (m > 12) { m = 1; y += 1; }
+  viewMonth = { y, m };
+  toggleBudgetEditor(false);
+  renderBudget();
+}
+
+function addEntry() {
+  const amountEl = $('#addAmount');
+  const amount = Math.round(Number(String(amountEl.value).replace(/[^\d]/g, '')));
+  const date = $('#addDate').value || todayISO();
+  if (!amount || amount <= 0) { toast('금액을 입력해 주세요'); amountEl.focus(); return; }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { toast('날짜를 다시 골라 주세요'); return; }
+  const entry = {
+    id: 'e' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+    date, kind: addKind, cat: addCat, amount,
+    memo: $('#addMemo').value.trim().slice(0, 40),
+    at: Date.now()
+  };
+  budgetEntries.push(entry);
+  if (!persistBudget()) {
+    budgetEntries.pop();
+    toast('저장하지 못했어요. 저장 공간을 확인해 주세요.');
+    return;
+  }
+  amountEl.value = '';
+  $('#addMemo').value = '';
+  const [y, m] = date.slice(0, 7).split('-').map(Number);
+  viewMonth = { y, m };
+  renderBudget();
+  toast(`${won(amount)} ${addKind === 'income' ? '수입' : '지출'}을 기록했어요`);
+}
+
+function toggleBudgetEditor(show) {
+  const ed = $('#budgetEditor');
+  const open = show === undefined ? ed.hidden : show;
+  ed.hidden = !open;
+  $('#budgetEdit').setAttribute('aria-expanded', String(open));
+  if (open) {
+    const cur = Math.round(Number(monthBudgets[mkey(viewMonth.y, viewMonth.m)])) || 0;
+    $('#budgetInput').value = cur ? String(cur) : '';
+    setTimeout(() => { try { $('#budgetInput').focus(); } catch (e) {} }, 80);
+  }
+}
+
+function saveBudget() {
+  const key = mkey(viewMonth.y, viewMonth.m);
+  const v = Math.round(Number(String($('#budgetInput').value).replace(/[^\d]/g, '')));
+  if (!v || v <= 0) {
+    delete monthBudgets[key];
+    store.write(LS.budgets, monthBudgets);
+    toggleBudgetEditor(false);
+    renderBudget();
+    toast('예산을 비웠어요');
+    return;
+  }
+  monthBudgets[key] = v;
+  if (!store.write(LS.budgets, monthBudgets)) { toast('저장 공간을 쓸 수 없어요'); return; }
+  toggleBudgetEditor(false);
+  renderBudget();
+  toast(`${viewMonth.m}월 예산을 ${won(v)}으로 정했어요`);
+}
+
+function csvCell(v) {
+  const s = String(v == null ? '' : v);
+  return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+
+function exportCsv() {
+  const key = mkey(viewMonth.y, viewMonth.m);
+  const rows = monthEntries(key).slice().sort((a, b) =>
+    a.date === b.date ? (a.at || 0) - (b.at || 0) : (a.date < b.date ? -1 : 1));
+  if (!rows.length) { toast('내보낼 내역이 없어요'); return; }
+  const head = ['날짜', '구분', '카테고리', '금액', '메모'];
+  const lines = [head.map(csvCell).join(',')].concat(rows.map(e => {
+    const c = catOf(e.kind, e.cat);
+    return [e.date, e.kind === 'income' ? '수입' : '지출', c.label, String(e.amount), e.memo || ''].map(csvCell).join(',');
+  }));
+  const blob = new Blob(['\uFEFF' + lines.join('\r\n') + '\r\n'], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `가계부_${key}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+  toast('CSV 파일을 내려받았어요');
+}
+
+function setupBudget() {
+  $('#monthPrev').addEventListener('click', () => shiftMonth(-1));
+  $('#monthNext').addEventListener('click', () => shiftMonth(1));
+  $$('#kindSeg .seg-btn').forEach(b => b.addEventListener('click', () => setKind(b.dataset.kind)));
+  const dateEl = $('#addDate');
+  dateEl.value = todayISO();
+  dateEl.addEventListener('change', syncAddHint);
+  $('#addSubmit').addEventListener('click', addEntry);
+  $('#addAmount').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addEntry(); } });
+  $('#addMemo').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addEntry(); } });
+  $('#budgetEdit').addEventListener('click', () => toggleBudgetEditor());
+  $('#budgetCancel').addEventListener('click', () => toggleBudgetEditor(false));
+  $('#budgetSave').addEventListener('click', saveBudget);
+  $('#budgetInput').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); saveBudget(); } });
+  $('#csvBtn').addEventListener('click', exportCsv);
+  setKind('expense');
+  syncAddHint();
+}
+
 /* ── 탭 ───────────────────────────────── */
-const TABS = ['map', 'meeting', 'work', 'status', 'memo'];
+const TABS = ['map', 'meeting', 'work', 'status', 'budget', 'memo'];
 function activateTab(name, push = true) {
   if (!TABS.includes(name)) name = 'map';
   $$('.tab').forEach(t => t.classList.toggle('is-active', t.dataset.tab === name));
@@ -430,6 +801,7 @@ function renderAll() {
   renderMeeting();
   renderWork();
   renderStatus();
+  renderBudget();
   const sheetOpen = !$('#sheetBackdrop').hidden;
   if (sheetOpen) {
     const id = PARTS.find(p => p.name === $('#sheetTitle').textContent)?.id;
@@ -497,6 +869,7 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   renderMemo();
+  setupBudget();
   renderAll();
   activateTab(location.hash.slice(1) || 'map', false);
   setupInstall();
