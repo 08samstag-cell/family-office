@@ -336,6 +336,10 @@ function closeSheet() {
 }
 
 /* ── 메모 ─────────────────────────────── */
+function nowStamp() {
+  const now = new Date(Date.now() + KST_OFFSET);
+  return `${String(now.getUTCMonth() + 1)}/${String(now.getUTCDate())} ${String(now.getUTCHours()).padStart(2, '0')}:${String(now.getUTCMinutes()).padStart(2, '0')}`;
+}
 function renderMemo() {
   const box = $('#memoBox');
   const saved = store.read(LS.memo, null);
@@ -362,8 +366,7 @@ function renderMemo() {
 }
 function saveMemo() {
   const box = $('#memoBox');
-  const now = new Date(Date.now() + KST_OFFSET);
-  const at = `${String(now.getUTCMonth() + 1)}/${String(now.getUTCDate())} ${String(now.getUTCHours()).padStart(2, '0')}:${String(now.getUTCMinutes()).padStart(2, '0')}`;
+  const at = nowStamp();
   const ok = store.write(LS.memo, { text: box.value, at });
   $('#memoSaved').textContent = ok ? `마지막 저장 ${at}` : '저장 공간을 쓸 수 없어요';
 }
@@ -497,6 +500,7 @@ document.addEventListener('DOMContentLoaded', () => {
   renderAll();
   activateTab(location.hash.slice(1) || 'map', false);
   setupInstall();
+  window.addEventListener('hashchange', () => activateTab(location.hash.slice(1) || 'map', false));
 
   // 서비스 워커
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
